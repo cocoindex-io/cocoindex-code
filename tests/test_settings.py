@@ -83,14 +83,12 @@ def test_default_included_patterns_cover_elixir() -> None:
 
 
 def test_default_included_patterns_cover_salesforce_apex() -> None:
-    assert "**/*.cls" in DEFAULT_INCLUDED_PATTERNS
-    assert "**/*.trigger" in DEFAULT_INCLUDED_PATTERNS
     assert "**/*.apex" in DEFAULT_INCLUDED_PATTERNS
-    from cocoindex_code.settings import DEFAULT_LANGUAGE_MAP
+    assert "**/*.cls" not in DEFAULT_INCLUDED_PATTERNS
+    assert "**/*.trigger" not in DEFAULT_INCLUDED_PATTERNS
+    from cocoindex_code.indexer import SPLITTER_GRAMMAR_FALLBACK
 
-    assert DEFAULT_LANGUAGE_MAP[".cls"] == "java"
-    assert DEFAULT_LANGUAGE_MAP[".trigger"] == "java"
-    assert DEFAULT_LANGUAGE_MAP[".apex"] == "java"
+    assert SPLITTER_GRAMMAR_FALLBACK["apex"] == "java"
 
 
 @pytest.mark.usefixtures("_patch_user_dir")
