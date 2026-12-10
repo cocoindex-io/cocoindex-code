@@ -677,6 +677,8 @@ chunkers:
 
 > `.cocoindex_code/` is automatically added to `.gitignore` during init.
 
+> **Salesforce Apex projects:** `.apex` files are included by default. Because `.cls` collides with LaTeX and Visual Basic files, `.cls` and `.trigger` are omitted from default patterns — add them explicitly to `include_patterns` in `.cocoindex_code/settings.yml` (`- "**/*.cls"` and `- "**/*.trigger"`). Both extensions are detected as `apex` and split using the Java tree-sitter grammar.
+
 `max_file_size` keeps bundled or generated files out of the index without having
 to enumerate them in `exclude_patterns`. It accepts a plain byte count
 (`1048576`) or a size with a binary unit suffix: `B`, `KB`, `MB`, `GB`

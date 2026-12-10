@@ -75,6 +75,7 @@ DEFAULT_INCLUDED_PATTERNS: list[str] = [
     "**/*.f90",  # Fortran
     "**/*.f95",  # Fortran
     "**/*.f03",  # Fortran
+    "**/*.apex",  # Salesforce Apex
 ]
 
 DEFAULT_EXCLUDED_PATTERNS: list[str] = [

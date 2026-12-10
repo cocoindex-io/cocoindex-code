@@ -28,6 +28,11 @@ CHUNK_SIZE = 1000
 MIN_CHUNK_SIZE = 250
 CHUNK_OVERLAP = 150
 
+# Tree-sitter grammar fallback for languages detected by filename whose dedicated grammar
+# is not bundled (e.g. Salesforce Apex shares syntax with Java). The stored chunk keeps
+# the detected language (`apex`) while splitting uses the fallback grammar (`java`).
+SPLITTER_GRAMMAR_FALLBACK: dict[str, str] = {"apex": "java"}
+
 # Chunking splitter (stateless, can be module-level)
 splitter = RecursiveSplitter()
 
@@ -58,7 +63,7 @@ async def process_file(
     language = (
         language_overrides.get(suffix)
         or detect_code_language(filename=file.file_path.path.name)
-        or "text"
+        or ("apex" if suffix == ".apex" else "text")
     )
 
     chunker_registry = coco.use_context(CHUNKER_REGISTRY)
@@ -73,7 +78,7 @@ async def process_file(
             chunk_size=CHUNK_SIZE,
             min_chunk_size=MIN_CHUNK_SIZE,
             chunk_overlap=CHUNK_OVERLAP,
-            language=language,
+            language=SPLITTER_GRAMMAR_FALLBACK.get(language, language),
         )
 
     id_gen = IdGenerator()
