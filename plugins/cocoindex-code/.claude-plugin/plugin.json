@@ -1,0 +1,22 @@
+{
+  "name": "cocoindex-code",
+  "displayName": "CocoIndex Code",
+  "version": "1.0.0",
+  "description": "AST-based semantic code search over the current codebase with the ccc command: find code by what it does rather than by exact text, and keep the index fresh as files change. Needs the ccc command set up on the machine; see the repository README.",
+  "author": {
+    "name": "CocoIndex",
+    "email": "hi@cocoindex.io",
+    "url": "https://cocoindex.io"
+  },
+  "homepage": "https://github.com/cocoindex-io/cocoindex-code",
+  "repository": "https://github.com/cocoindex-io/cocoindex-code",
+  "license": "Apache-2.0",
+  "keywords": [
+    "semantic-search",
+    "code-search",
+    "ast",
+    "indexing",
+    "claude-code",
+    "cocoindex"
+  ]
+}

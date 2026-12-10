@@ -19,6 +19,7 @@ CocoIndex Code provides AST-based semantic search for your codebase, built on th
 [![GitHub](https://img.shields.io/github/stars/cocoindex-io/cocoindex?color=5B5BD6)](https://github.com/cocoindex-io/cocoindex)
 [![Documentation](https://img.shields.io/badge/Documentation-394e79?logo=readthedocs&logoColor=00B9FF)](https://cocoindex.io/docs/getting_started/quickstart)
 [![License](https://img.shields.io/badge/license-Apache%202.0-5B5BD6?logoColor=white)](https://opensource.org/licenses/Apache-2.0)
+[![cocoindex-code MCP server](https://glama.ai/mcp/servers/cocoindex-io/cocoindex-code/badge)](https://glama.ai/mcp/servers/cocoindex-io/cocoindex-code)
 <!--[![PyPI - Downloads](https://img.shields.io/pypi/dm/cocoindex)](https://pypistats.org/packages/cocoindex) -->
 [![PyPI Downloads](https://static.pepy.tech/badge/cocoindex/month)](https://pepy.tech/projects/cocoindex)
 [![CI](https://github.com/cocoindex-io/cocoindex/actions/workflows/CI.yml/badge.svg?event=push&color=5B5BD6)](https://github.com/cocoindex-io/cocoindex/actions/workflows/CI.yml)
@@ -90,7 +91,11 @@ For Claude Code users, this repository is also a [plugin marketplace](https://co
 /plugin install cocoindex-code@cocoindex-code
 ```
 
-This bundles the same `ccc` skill, with version pinning and `/plugin marketplace update` for updates. The repository also ships `hooks/hooks.json` and `.mcp.json` for Grok (and Claude Code plugin installs that load those files); Claude users who want skill-only search can rely on the skill alone and add MCP manually in the [MCP Server](#mcp-server) section below instead of using the bundled `.mcp.json`.
+This bundles the same `ccc` skill, with version pinning and `/plugin marketplace update` for updates.
+
+A skill-only copy of the plugin, with no hooks and no MCP server, lives in [`plugins/cocoindex-code/`](plugins/cocoindex-code/) for the Claude plugin directory: the same `ccc` skill, an icon and a short README, nothing else.
+
+The repository also ships `hooks/hooks.json` and `.mcp.json` for Grok (and Claude Code plugin installs that load those files); Claude users who want skill-only search can rely on the skill alone and add MCP manually in the [MCP Server](#mcp-server) section below instead of using the bundled `.mcp.json`.
 
 #### Grok plugin
 
@@ -160,6 +165,20 @@ Then restart the session (`/reload-plugins` does not reload extensions). Require
 OMP does **not** execute Claude `hooks/hooks.json` command hooks. The TypeScript extension is the OMP equivalent of the Claude/Grok SessionStart + PostToolUse pair.
 
 Skill-only (no MCP, no auto-index): install the skill via `npx skills add cocoindex-io/cocoindex-code`, or run `ccc search` / `ccc index` from the shell.
+
+#### Gemini CLI extension
+
+[Gemini CLI](https://github.com/google-gemini/gemini-cli) installs the repository as an extension (`gemini-extension.json`): the `ccc mcp` server, plus `GEMINI.md`, the `ccc` skill's instructions as the extension's context file.
+
+```bash
+gemini extensions install https://github.com/cocoindex-io/cocoindex-code
+```
+
+Requires `ccc` on `PATH` (`uv tool install --upgrade 'cocoindex-code[full]'`). Update with `gemini extensions update cocoindex-code`.
+
+#### Agent Plugins manifests
+
+The repository root also carries `plugin.json` and `mcp.json` in the [Agent Plugins](https://agent-plugins.org/) format, for Codex and other clients that read that standard: the `ccc` skill under `skills/` and the same `ccc mcp` server that the Codex line in the [MCP Server](#mcp-server) section registers by hand.
 
 ### MCP Server
 
