@@ -31,7 +31,7 @@ LAUNCHER_BYTES = re.compile(
 
 
 def _json(path: Path) -> dict[str, Any]:
-    loaded = json.loads(path.read_text())
+    loaded = json.loads(path.read_text(encoding="utf-8"))
     assert isinstance(loaded, dict), path
     return loaded
 
@@ -48,7 +48,7 @@ def _mcp_server() -> dict[str, Any]:
 
 def _skill_body() -> str:
     """The skill's Markdown without its front matter."""
-    text = (SKILL / "SKILL.md").read_text()
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")
     return text.split("---\n", 2)[2].lstrip("\n")
 
@@ -95,12 +95,12 @@ def test_gemini_extension_runs_ccc_mcp_with_the_skill_as_context() -> None:
     assert context.name == "GEMINI.md"
     # The context file is the skill, with its links resolved from the repository root.
     expected = _skill_body().replace("(references/", "(skills/ccc/references/")
-    assert context.read_text() == expected
+    assert context.read_text(encoding="utf-8") == expected
 
 
 def test_llms_install_matches_the_package_and_the_mcp_entry() -> None:
-    text = (REPO_ROOT / "llms-install.md").read_text()
-    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
+    text = (REPO_ROOT / "llms-install.md").read_text(encoding="utf-8")
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     minimum_python = pyproject["project"]["requires-python"].removeprefix(">=")
     assert f"Python {minimum_python} or later" in text
     assert "uv tool install --upgrade 'cocoindex-code[full]'" in text
@@ -118,7 +118,7 @@ def test_llms_install_matches_the_package_and_the_mcp_entry() -> None:
 
 
 def test_readme_points_at_every_install_route() -> None:
-    readme = (REPO_ROOT / "README.md").read_text()
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "https://glama.ai/mcp/servers/cocoindex-io/cocoindex-code/badge" in readme
     assert "gemini extensions install https://github.com/cocoindex-io/cocoindex-code" in readme
     assert "https://agent-plugins.org/" in readme
@@ -136,7 +136,7 @@ def test_directory_plugin_is_the_skill_alone() -> None:
         assert key not in manifest, key
     assert not any(word in manifest["description"] for word in LAUNCHERS)
 
-    files = sorted(str(p.relative_to(DIRECTORY)) for p in DIRECTORY.rglob("*") if p.is_file())
+    files = sorted(p.relative_to(DIRECTORY).as_posix() for p in DIRECTORY.rglob("*") if p.is_file())
     assert files == [
         ".claude-plugin/icon.png",
         ".claude-plugin/plugin.json",
@@ -148,20 +148,24 @@ def test_directory_plugin_is_the_skill_alone() -> None:
     ]
     assert (DIRECTORY / "LICENSE").read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
     for name in ("SKILL.md", "references/settings.md"):
-        assert (DIRECTORY / "skills" / "ccc" / name).read_text() == (SKILL / name).read_text()
+        assert (DIRECTORY / "skills" / "ccc" / name).read_text(encoding="utf-8") == (
+            SKILL / name
+        ).read_text(encoding="utf-8")
     # management.md shows package-manager commands at the top; the copy says the
     # same in prose and is otherwise identical.
     marker = "## Project Initialization"
-    original = (SKILL / "references" / "management.md").read_text()
-    copy = (DIRECTORY / "skills" / "ccc" / "references" / "management.md").read_text()
+    original = (SKILL / "references" / "management.md").read_text(encoding="utf-8")
+    copy = (DIRECTORY / "skills" / "ccc" / "references" / "management.md").read_text(
+        encoding="utf-8"
+    )
     assert copy.split(marker, 1)[1] == original.split(marker, 1)[1]
     for path in DIRECTORY.rglob("*.md"):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         assert not any(word in text for word in LAUNCHERS), path
 
 
 def test_directory_plugin_readme_and_icon() -> None:
-    readme = (DIRECTORY / "README.md").read_text()
+    readme = (DIRECTORY / "README.md").read_text(encoding="utf-8")
     assert len(_words_outside_code_blocks(readme)) >= 40
     assert "cloud embedding" in readme  # what leaves the machine, and when
 
