@@ -1,0 +1,14 @@
+{
+  "name": "cocoindex-code",
+  "version": "1.0.0",
+  "description": "AST-based semantic code search over the current codebase with the ccc CLI: the ccc MCP server, with the ccc skill's instructions as context.",
+  "mcpServers": {
+    "cocoindex-code": {
+      "command": "ccc",
+      "args": [
+        "mcp"
+      ]
+    }
+  },
+  "contextFileName": "GEMINI.md"
+}
