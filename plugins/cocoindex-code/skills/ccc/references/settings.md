@@ -84,7 +84,7 @@ envs:
   VOYAGE_API_KEY: your-api-key
 ```
 
-For the full list of supported cloud providers and model identifiers, see [LiteLLM Embedding Models](https://docs.litellm.ai/docs/embedding/supported_embedding).
+For the full list of supported cloud providers and model identifiers, see LiteLLM's list of supported embedding models.
 
 ### Important
 

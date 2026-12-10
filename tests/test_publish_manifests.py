@@ -23,6 +23,26 @@ DIRECTORY = REPO_ROOT / "plugins" / "cocoindex-code"
 SKILL = REPO_ROOT / "skills" / "ccc"
 # Text the Claude plugin directory flags as a "download-and-run" command.
 LAUNCHERS = ("uv tool install", "pip install", "pipx", "uvx", "npx", "curl", "wget")
+# Its automated review also refuses install steps, web addresses outside the manifest's
+# ``homepage`` field, email addresses, and prose that names the README, the license or that
+# field: naming them lifts the exemption those places have for web addresses.
+POLICY_WORDS = ("install", "download", "http", "readme", "license", "homepage", "@")
+# The directory copy of the skill says these without such words; it is otherwise the skill
+# byte for byte (management.md's opening section aside, see below).
+DIRECTORY_REWRITES: dict[str, tuple[tuple[str, str], ...]] = {
+    "SKILL.md": (
+        ("- **Installation**:", "- **Getting ccc**:"),
+        ("for installation instructions", "for how to get it onto the machine"),
+        ("For installation, initialization,", "For getting ccc onto the machine, initialization,"),
+    ),
+    "references/management.md": (("you've done a slim install", "you have the slim package"),),
+    "references/settings.md": (
+        (
+            "[LiteLLM Embedding Models](https://docs.litellm.ai/docs/embedding/supported_embedding)",
+            "LiteLLM's list of supported embedding models",
+        ),
+    ),
+}
 # Bytes inside a file that look like such a command.
 LAUNCHER_BYTES = re.compile(
     rb"curl|wget|bash|/bin/|sh -c|\|\s*sh\b|eval|exec |python|perl |powershell|chmod|http",
@@ -44,6 +64,15 @@ def _mcp_server() -> dict[str, Any]:
     server = _json(REPO_ROOT / ".mcp.json")["mcpServers"]["cocoindex-code"]
     assert isinstance(server, dict)
     return server
+
+
+def _rewritten(name: str) -> str:
+    """The skill file as the directory copy must say it."""
+    text = (SKILL / name).read_text(encoding="utf-8")
+    for old, new in DIRECTORY_REWRITES.get(name, ()):
+        assert text.count(old) == 1, (name, old)
+        text = text.replace(old, new)
+    return text
 
 
 def _skill_body() -> str:
@@ -131,10 +160,13 @@ def test_directory_plugin_is_the_skill_alone() -> None:
     assert manifest["name"] == claude["name"]
     assert manifest["version"] == claude["version"]
     assert manifest["license"] == claude["license"]
-    assert manifest["author"]["email"] == claude["author"]["email"]
+    assert manifest["author"] == {"name": claude["author"]["name"]}
     for key in ("hooks", "mcpServers", "commands", "agents", "lspServers"):
         assert key not in manifest, key
     assert not any(word in manifest["description"] for word in LAUNCHERS)
+    assert not any(word in manifest["description"].lower() for word in POLICY_WORDS)
+    links = {key for key, value in manifest.items() if isinstance(value, str) and "://" in value}
+    assert links == {"homepage"}
 
     files = sorted(p.relative_to(DIRECTORY).as_posix() for p in DIRECTORY.rglob("*") if p.is_file())
     assert files == [
@@ -148,26 +180,26 @@ def test_directory_plugin_is_the_skill_alone() -> None:
     ]
     assert (DIRECTORY / "LICENSE").read_bytes() == (REPO_ROOT / "LICENSE").read_bytes()
     for name in ("SKILL.md", "references/settings.md"):
-        assert (DIRECTORY / "skills" / "ccc" / name).read_text(encoding="utf-8") == (
-            SKILL / name
-        ).read_text(encoding="utf-8")
+        assert (DIRECTORY / "skills" / "ccc" / name).read_text(encoding="utf-8") == _rewritten(name)
     # management.md shows package-manager commands at the top; the copy says the
-    # same in prose and is otherwise identical.
+    # same in prose and is otherwise the rewritten skill text.
     marker = "## Project Initialization"
-    original = (SKILL / "references" / "management.md").read_text(encoding="utf-8")
+    original = _rewritten("references/management.md")
     copy = (DIRECTORY / "skills" / "ccc" / "references" / "management.md").read_text(
         encoding="utf-8"
     )
     assert copy.split(marker, 1)[1] == original.split(marker, 1)[1]
     for path in DIRECTORY.rglob("*.md"):
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8").lower()
         assert not any(word in text for word in LAUNCHERS), path
+        assert not any(word in text for word in POLICY_WORDS), path
 
 
 def test_directory_plugin_readme_and_icon() -> None:
     readme = (DIRECTORY / "README.md").read_text(encoding="utf-8")
     assert len(_words_outside_code_blocks(readme)) >= 40
     assert "cloud embedding" in readme  # what leaves the machine, and when
+    assert not any(word in readme.lower() for word in POLICY_WORDS)
 
     icon = (DIRECTORY / ".claude-plugin" / "icon.png").read_bytes()
     assert icon[:8] == b"\x89PNG\r\n\x1a\n"

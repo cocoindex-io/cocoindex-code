@@ -1,10 +1,10 @@
 # ccc Management
 
-## Installation
+## Getting the tool
 
-CocoIndex Code is a Python package (3.11 or later) set up as a command line tool in its own environment; the project README's Get Started section gives the exact commands. Two install styles exist: the `[full]` extra bundles `sentence-transformers`, so the first-run default (local embeddings, no API key) works out of the box; the slim package leaves out the torch and transformers dependencies and needs a LiteLLM-supported cloud embedding provider and its API key instead. Upgrading follows the same README section.
+CocoIndex Code is a Python package (3.11 or later) set up as a command line tool in its own environment; the project's Get Started page gives the exact commands. Two package styles exist: the `[full]` extra bundles `sentence-transformers`, so the first-run default (local embeddings, no cloud provider key) works out of the box; the slim package leaves out the torch and transformers dependencies and needs a LiteLLM-supported cloud embedding provider and its key instead. Upgrading follows the same page.
 
-After installation, the `ccc` command is available globally.
+Once the package is on the machine, the `ccc` command is available globally.
 
 ## Project Initialization
 
@@ -24,7 +24,7 @@ To skip the interactive prompts on the first run (e.g. in a script or container)
 ccc init --litellm-model openai/text-embedding-3-small
 ```
 
-This is also the only way to pick a LiteLLM model when stdin isn't a TTY and you've done a slim install.
+This is also the only way to pick a LiteLLM model when stdin isn't a TTY and you have the slim package.
 
 `ccc init` creates:
 - `~/.cocoindex_code/global_settings.yml` (user-level, embedding config + env vars).

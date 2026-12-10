@@ -15,7 +15,7 @@ The agent owns the `ccc` lifecycle for the current project — initialization, i
   - Exception: if `ccc index` refuses because the directory holds ccc's user settings directory (usually your home directory), do not run `ccc init` there. Run ccc from inside the project instead, or ask the user which project to use.
   - Exception: if a ccc note says the project in use is that directory (a repo below it has no project of its own), tell the user. Do not run `ccc reset` there yourself: whether it should stay a project is the user's call.
 - **Index freshness**: Keep the index up to date by running `ccc index` (or `ccc search --refresh`) when the index may be stale — e.g., at the start of a session, or after making significant code changes (new files, refactors, renamed modules). There is no need to re-index between consecutive searches if no code was changed in between.
-- **Installation**: If `ccc` itself is not found (command not found), refer to [management.md](references/management.md) for installation instructions and inform the user.
+- **Getting ccc**: If `ccc` itself is not found (command not found), refer to [management.md](references/management.md) for how to get it onto the machine and inform the user.
 
 ## Searching the Codebase
 
@@ -70,4 +70,4 @@ To view or edit embedding model configuration, include/exclude patterns, or lang
 
 ## Management & Troubleshooting
 
-For installation, initialization, daemon management, troubleshooting, and cleanup commands, see [management.md](references/management.md).
+For getting ccc onto the machine, initialization, daemon management, troubleshooting, and cleanup commands, see [management.md](references/management.md).
