@@ -119,3 +119,13 @@ def test_legacy_bridge_invariant_assertion_detects_missing(
     monkeypatch.setattr("cocoindex_code.embedder_defaults._DEFAULT_PARAMS", stripped)
     with pytest.raises(AssertionError, match="has no matching"):
         _assert_legacy_bridge_invariant()
+
+
+@pytest.mark.parametrize("size", ["0.6b", "4b"])
+def test_papr_code_query_only(size: str) -> None:
+    model = f"papr-ai/papr-embed-code-1-{size}"
+    assert lookup_defaults("sentence-transformers", model) == (
+        {},
+        {"prompt_name": "code_query"},
+    )
+    assert lookup_defaults("sentence-transformers", model + "-Q") == (None, None)

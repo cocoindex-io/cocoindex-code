@@ -255,4 +255,8 @@ When using cloud providers, you often encounter rate limits (number of requests 
 - **Automatic Retries**: The daemon automatically retries rate-limited requests (429 errors) with exponential backoff (up to 6 times).
 - **Batching**: `cocoindex-code` automatically batches up to 64 text chunks into a single API request to maximize throughput.
 
+### Repository search with Papr
+
+Select `sentence-transformers` in `ccc init` and enter `papr-ai/papr-embed-code-1-0.6b` or `papr-ai/papr-embed-code-1-4b`. Init adds `query_params: {prompt_name: code_query}` without changing indexing parameters. This requires a snapshot with `code_query` in `config_sentence_transformers.json`. If an older offline cache lacks it, refresh the snapshot first or set `query_params: {}` for bare queries until you can update. Reindex when changing models. The FastEmbed `-Q` alias is not a Sentence Transformers ID.
+
 [Back to top](#table-of-contents)
