@@ -172,6 +172,15 @@ def _catch_daemon_start_error(func: _F) -> _F:
     return wrapper  # type: ignore[return-value]
 
 
+def _glob_literal(text: str) -> str:
+    """Escape *text* so that SQLite's GLOB matches it as written.
+
+    GLOB reads ``*``, ``?`` and ``[`` as wildcards; each one goes inside a
+    one-character class, which matches only that character.
+    """
+    return "".join(f"[{ch}]" if ch in "*?[" else ch for ch in text)
+
+
 def resolve_default_path(project_root: Path) -> str | None:
     """Compute default ``--path`` filter from CWD relative to project root."""
     cwd = Path.cwd().resolve()
@@ -181,7 +190,9 @@ def resolve_default_path(project_root: Path) -> str | None:
         return None
     if rel == Path("."):
         return None
-    return f"{rel.as_posix()}/*"
+    # Directory names can hold GLOB wildcards, as in Next.js and SvelteKit
+    # routes such as `app/[slug]`.
+    return f"{_glob_literal(rel.as_posix())}/*"
 
 
 def _format_progress(progress: IndexingProgress) -> str:
