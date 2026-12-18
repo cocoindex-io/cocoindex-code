@@ -357,6 +357,38 @@ def test_version_works_outside_a_project(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 # ---------------------------------------------------------------------------
+# ccc search
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "option"),
+    [
+        (["--limit", "0"], "--limit"),
+        (["--limit", "-5"], "--limit"),
+        (["--offset", "-3"], "--offset"),
+    ],
+)
+def test_search_rejects_out_of_range_paging(
+    args: list[str], option: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--limit` below 1 or a negative `--offset` is a usage error, as in the MCP tool."""
+    from typer.testing import CliRunner
+
+    from cocoindex_code.cli import app
+
+    def _no_search(**_kwargs: object) -> SearchResponse:
+        raise AssertionError("ccc search reached the daemon")
+
+    monkeypatch.setattr(cli, "_search_with_wait_spinner", _no_search)
+
+    result = CliRunner().invoke(app, ["search", "query", *args])
+
+    assert result.exit_code == 2, result.output
+    assert option in result.output
+
+
+# ---------------------------------------------------------------------------
 # The user settings root is never made a project automatically
 # ---------------------------------------------------------------------------
 
