@@ -702,8 +702,8 @@ def search(
     query: list[str] = _typer.Argument(..., help="Search query"),
     lang: list[str] = _typer.Option([], "--lang", help="Filter by language"),
     path: str | None = _typer.Option(None, "--path", help="Filter by file path glob"),
-    offset: int = _typer.Option(0, "--offset", help="Number of results to skip"),
-    limit: int = _typer.Option(10, "--limit", help="Maximum results to return"),
+    offset: int = _typer.Option(0, "--offset", min=0, help="Number of results to skip"),
+    limit: int = _typer.Option(10, "--limit", min=1, help="Maximum results to return"),
     refresh: bool = _typer.Option(False, "--refresh", help="Refresh index before searching"),
     json_output: bool = _typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:

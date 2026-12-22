@@ -12,6 +12,9 @@ import numpy as np
 from .schema import QueryResult
 from .shared import EMBEDDER, QUERY_EMBED_PARAMS, SQLITE_DB
 
+# sqlite-vec rejects a KNN query whose k is larger than this.
+_MAX_KNN_K = 4096
+
 
 def _l2_to_score(distance: float) -> float:
     """Convert L2 distance to cosine similarity (exact for unit vectors)."""
@@ -127,7 +130,8 @@ async def query_codebase(
 
     Uses sqlite-vec's vec0 virtual table for indexed nearest-neighbor search.
     Language filtering uses vec0 partition keys for exact index-level filtering.
-    Path filtering triggers a full scan with distance computation.
+    Path filtering, and a page that ends past `_MAX_KNN_K`, trigger a full
+    scan with distance computation.
     """
     if not target_sqlite_db_path.exists():
         raise RuntimeError(
@@ -148,27 +152,27 @@ async def query_codebase(
         )
 
     embedding_bytes = query_embedding.astype("float32").tobytes()
+    # A repeated language would run the same KNN query twice and return each
+    # of its matches twice.
+    distinct_languages = list(dict.fromkeys(languages or ()))
+    fetch_k = limit + offset
 
     with db.readonly() as conn:
-        if paths:
-            rows = _full_scan_query(conn, embedding_bytes, limit, offset, languages, paths)
-        elif not languages or len(languages) == 1:
-            lang = languages[0] if languages else None
-            rows = _knn_query(conn, embedding_bytes, limit + offset, lang)
+        if paths or fetch_k > _MAX_KNN_K:
+            rows = _full_scan_query(conn, embedding_bytes, limit, offset, distinct_languages, paths)
+        elif len(distinct_languages) <= 1:
+            lang = distinct_languages[0] if distinct_languages else None
+            rows = _knn_query(conn, embedding_bytes, fetch_k, lang)[offset:]
         else:
-            fetch_k = limit + offset
             rows = heapq.nsmallest(
                 fetch_k,
                 (
                     row
-                    for lang in languages
+                    for lang in distinct_languages
                     for row in _knn_query(conn, embedding_bytes, fetch_k, lang)
                 ),
                 key=lambda r: r[5],
-            )
-
-    if not paths:
-        rows = rows[offset:]
+            )[offset:]
 
     return [
         QueryResult(

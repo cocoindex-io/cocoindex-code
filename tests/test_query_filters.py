@@ -8,12 +8,26 @@ No embedding model is involved — vectors are supplied directly.
 
 from __future__ import annotations
 
+import contextlib
+import math
+import re
 import sqlite3
 import struct
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 
-from cocoindex_code.query import _checked, _full_scan_query, _knn_query
+from cocoindex_code.query import (
+    _MAX_KNN_K,
+    _checked,
+    _full_scan_query,
+    _knn_query,
+    query_codebase,
+)
+from cocoindex_code.shared import EMBEDDER, QUERY_EMBED_PARAMS, SQLITE_DB
 
 DIM = 4
 
@@ -40,25 +54,75 @@ _ROWS = [
 ]
 
 
+_INSERT = (
+    "INSERT INTO code_chunks_vec"
+    "(id, file_path, language, content, start_line, end_line, embedding)"
+    " VALUES (?,?,?,?,?,?,?)"
+)
+
+_QUERY = struct.pack(f"{DIM}f", 1.0, 0.0, 0.0, 0.0)
+
+
 def _vec(values: tuple[float, ...]) -> bytes:
     return struct.pack(f"{len(values)}f", *values)
 
 
-@pytest.fixture
-def conn() -> sqlite3.Connection:
+def _connect() -> sqlite3.Connection:
     sqlite_vec = pytest.importorskip("sqlite_vec")
     c = sqlite3.connect(":memory:")
     c.enable_load_extension(True)
     sqlite_vec.load(c)
     c.enable_load_extension(False)
     c.execute(_DDL)
+    return c
+
+
+@pytest.fixture
+def conn() -> sqlite3.Connection:
+    c = _connect()
+    c.executemany(_INSERT, [(*row[:6], _vec(row[6])) for row in _ROWS])
+    return c
+
+
+def _at_rank(rank: int) -> bytes:
+    """A unit vector whose distance from `_QUERY` grows with *rank*."""
+    angle = rank * math.pi / 8192
+    return _vec((math.cos(angle), math.sin(angle), 0.0, 0.0))
+
+
+def _language(rank: int) -> str:
+    return "rust" if rank % 100 == 0 else "python"
+
+
+_DEEP_ROWS = _MAX_KNN_K + 104
+
+
+def _deep_conn() -> sqlite3.Connection:
+    """More rows than one KNN query can return, ranked by distance from `_QUERY`.
+
+    Row `rank` holds the content `chunk {rank}` and the language `_language(rank)`.
+    """
+    c = _connect()
     c.executemany(
-        "INSERT INTO code_chunks_vec"
-        "(id, file_path, language, content, start_line, end_line, embedding)"
-        " VALUES (?,?,?,?,?,?,?)",
-        [(*row[:6], _vec(row[6])) for row in _ROWS],
+        _INSERT,
+        [
+            (rank, f"src/f{rank}", _language(rank), f"chunk {rank}", 1, 5, _at_rank(rank))
+            for rank in range(_DEEP_ROWS)
+        ],
     )
     return c
+
+
+def _trace(c: sqlite3.Connection) -> list[str]:
+    """Record every statement *c* runs, with its parameters filled in."""
+    statements: list[str] = []
+    c.set_trace_callback(statements.append)
+    return statements
+
+
+def _knn_ks(statements: list[str]) -> list[int]:
+    """The `k` of each KNN statement in a trace."""
+    return [int(m.group(1)) for s in statements if (m := re.search(r"\bk = (\d+)", s))]
 
 
 def test_full_scan_query_with_path_filter_returns_usable_distances(
@@ -151,3 +215,103 @@ def test_bare_distance_column_is_null_outside_the_knn_plan(conn: sqlite3.Connect
 def test_checked_passes_through_rows_with_distances() -> None:
     rows = [("src/main.py", "python", "body", 1, 5, 0.5)]
     assert _checked(rows, "knn unfiltered") is rows
+
+
+# ---------------------------------------------------------------------------
+# query_codebase over a real vec0 table
+# ---------------------------------------------------------------------------
+
+
+class _QueryEmbedder:
+    """Embeds every query as `_QUERY` and counts the calls."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def embed(self, text: str, **kwargs: Any) -> np.ndarray:
+        self.calls += 1
+        return np.frombuffer(_QUERY, dtype=np.float32).copy()
+
+
+class _ReadonlyDb:
+    def __init__(self, c: sqlite3.Connection) -> None:
+        self._conn = c
+
+    @contextlib.contextmanager
+    def readonly(self) -> Iterator[sqlite3.Connection]:
+        yield self._conn
+
+
+class _Env:
+    """The contexts `query_codebase` reads, over a plain connection."""
+
+    def __init__(self, c: sqlite3.Connection, embedder: _QueryEmbedder) -> None:
+        self._contexts: dict[Any, Any] = {
+            SQLITE_DB: _ReadonlyDb(c),
+            EMBEDDER: embedder,
+            QUERY_EMBED_PARAMS: {},
+        }
+
+    def get_context(self, key: Any) -> Any:
+        return self._contexts[key]
+
+
+@pytest.fixture
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "target_sqlite.db"
+    path.touch()
+    return path
+
+
+@pytest.mark.parametrize("languages", [None, ["python"], ["rust", "python"]])
+async def test_query_codebase_pages_past_the_knn_k_limit(
+    db_path: Path, languages: list[str] | None
+) -> None:
+    """A page that ends past sqlite-vec's k limit comes from the full scan."""
+    c = _deep_conn()
+    statements = _trace(c)
+
+    results = await query_codebase(
+        "q", db_path, _Env(c, _QueryEmbedder()), limit=10, offset=4090, languages=languages
+    )
+
+    ranks = [rank for rank in range(_DEEP_ROWS) if not languages or _language(rank) in languages]
+    assert [r.content for r in results] == [f"chunk {rank}" for rank in ranks[4090:4100]]
+    assert _knn_ks(statements) == []
+
+
+async def test_query_codebase_full_scan_page_matches_the_knn_page(db_path: Path) -> None:
+    """Either side of the k limit, a page holds the same rows and scores."""
+    c = _deep_conn()
+    statements = _trace(c)
+    env = _Env(c, _QueryEmbedder())
+
+    knn_page = await query_codebase("q", db_path, env, limit=6, offset=_MAX_KNN_K - 6)
+    assert _knn_ks(statements) == [_MAX_KNN_K]
+    full_scan_page = await query_codebase("q", db_path, env, limit=7, offset=_MAX_KNN_K - 6)
+    assert _knn_ks(statements) == [_MAX_KNN_K]
+
+    assert [r.content for r in full_scan_page] == [
+        f"chunk {rank}" for rank in range(_MAX_KNN_K - 6, _MAX_KNN_K + 1)
+    ]
+    assert [r.content for r in full_scan_page[:6]] == [r.content for r in knn_page]
+    assert [r.score for r in full_scan_page[:6]] == pytest.approx([r.score for r in knn_page])
+
+
+@pytest.mark.parametrize(
+    ("languages", "knn_ks"),
+    [(["python", "python"], [3]), (["rust", "python", "rust"], [3, 3])],
+)
+async def test_query_codebase_ignores_a_repeated_language(
+    db_path: Path, languages: list[str], knn_ks: list[int]
+) -> None:
+    c = _deep_conn()
+    statements = _trace(c)
+
+    results = await query_codebase(
+        "q", db_path, _Env(c, _QueryEmbedder()), limit=3, languages=languages
+    )
+
+    ranks = [rank for rank in range(_DEEP_ROWS) if _language(rank) in languages]
+    assert [r.content for r in results] == [f"chunk {rank}" for rank in ranks[:3]]
+    assert _knn_ks(statements) == knn_ks
