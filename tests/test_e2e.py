@@ -484,6 +484,25 @@ def test_session_subdirectory_path_default(e2e_project: Path) -> None:
     os.chdir(e2e_project)
 
 
+def test_session_subdirectory_path_default_with_brackets(e2e_project: Path) -> None:
+    """A route directory such as `app/[slug]` filters to itself, not to `app/s`."""
+    slug_dir = e2e_project / "app" / "[slug]"
+    slug_dir.mkdir(parents=True)
+    (slug_dir / "page.tsx").write_text(SAMPLE_APP_JS)
+    (e2e_project / "app" / "s").mkdir()
+    (e2e_project / "app" / "s" / "page.tsx").write_text(SAMPLE_APP_JS)
+    runner.invoke(app, ["init"], catch_exceptions=False)
+    runner.invoke(app, ["index"], catch_exceptions=False)
+
+    os.chdir(slug_dir)
+    result = runner.invoke(app, ["search", "handle", "request"], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    assert "app/[slug]/page.tsx" in result.output
+    assert "app/s/page.tsx" not in result.output
+    os.chdir(e2e_project)
+
+
 def test_session_not_initialized_errors(e2e_project: Path) -> None:
     """Search and status from uninitialized dir should error with guidance."""
     standalone = Path(tempfile.mkdtemp(prefix="ccc_standalone_"))
