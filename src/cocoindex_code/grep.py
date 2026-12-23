@@ -20,8 +20,10 @@ from pathlib import Path
 import click
 from cocoindex.ops.code import CodeMatch, CodePattern
 from cocoindex.ops.text import detect_code_language
+from cocoindex.resources.chunk import Chunk, TextPosition
 from cocoindex.resources.file import PatternFilePathMatcher
 
+from ._vue import VUE_LANGUAGES, VueRegion, split_vue
 from .file_walk import build_matcher, find_git_root, iter_included_files
 from .settings import (
     DEFAULT_EXCLUDED_PATTERNS,
@@ -72,7 +74,8 @@ class GrepRequest:
     """File or directory to search."""
 
     languages: frozenset[str] | None = None
-    """Restrict to these languages (lowercased canonical names); ``None`` = all."""
+    """Restrict to these languages (lowercased canonical names); ``None`` = all. ``vue``
+    selects all the code in ``.vue`` files, ``typescript`` also the TypeScript in them."""
 
     path_glob: str | None = None
     """Extra include glob (globset syntax) on the project-relative path; ``None`` = all."""
@@ -83,6 +86,16 @@ class _Target:
     path: Path
     display: str
     pattern: CodePattern
+
+
+@dataclass(frozen=True, slots=True)
+class _VueTarget:
+    """A Vue component: its code is in several languages, known only once it is read."""
+
+    path: Path
+    display: str
+    patterns: dict[str, CodePattern]
+    """By language; code in a language that isn't here is not searched."""
 
 
 # ---------------------------------------------------------------------------
@@ -164,10 +177,18 @@ def _target_for_file(
     ext_overrides: dict[str, str],
     req: GrepRequest,
     compiler: _PatternCompiler,
-) -> _Target | None:
+) -> _Target | _VueTarget | None:
     language = _detect_language(abs_path, ext_overrides)
     if language is None:
         return None
+    if language.lower() == "vue":
+        patterns = {
+            embedded: cp
+            for embedded in VUE_LANGUAGES
+            if req.languages is None or not req.languages.isdisjoint(("vue", embedded))
+            if (cp := compiler.for_language(embedded)) is not None
+        }
+        return _VueTarget(path=abs_path, display=display, patterns=patterns) if patterns else None
     if req.languages is not None and language.lower() not in req.languages:
         return None
     cp = compiler.for_language(language)
@@ -182,7 +203,7 @@ def _resolve_file(
     ext_overrides: dict[str, str],
     req: GrepRequest,
     compiler: _PatternCompiler,
-) -> Iterator[_Target | GrepWarning]:
+) -> Iterator[_Target | _VueTarget | GrepWarning]:
     """Yield any compile warning newly raised for this file's language, then the
     file's target if the pattern compiled for that language."""
     before = len(compiler.warnings)
@@ -192,7 +213,9 @@ def _resolve_file(
         yield target
 
 
-def _iter_targets(req: GrepRequest, compiler: _PatternCompiler) -> Iterator[_Target | GrepWarning]:
+def _iter_targets(
+    req: GrepRequest, compiler: _PatternCompiler
+) -> Iterator[_Target | _VueTarget | GrepWarning]:
     """Lazily resolve a request into the files to match, yielded as they're
     discovered (so matching can begin before the walk finishes), interleaved with
     each new per-language compile warning.
@@ -264,6 +287,90 @@ def _match_file(target: _Target) -> FileMatches | GrepWarning | None:
     return FileMatches(path=target.display, source=fm.ast.source, matches=matches)
 
 
+def _match_vue_file(target: _VueTarget) -> Iterator[FileMatches | GrepWarning]:
+    """Match one Vue component: each region of it with the pattern for its language.
+
+    Yields a :class:`GrepWarning` per block that can't be searched, then the matches.
+    Skips a non-UTF-8 file silently, like :func:`_match_file`.
+    """
+    try:
+        source = target.path.read_bytes().decode()
+    except UnicodeDecodeError:
+        return
+    except OSError as e:
+        yield GrepWarning(f"cannot read {target.display}: {e}")
+        return
+    if not any(pattern.might_match(source) for pattern in target.patterns.values()):
+        return
+    component = split_vue(source)
+    for tag in component.unsupported:
+        yield GrepWarning(f"{tag} blocks of .vue files are not searched")
+
+    # An attribute value is matched as HTML and again as an expression: keep one of two
+    # matches in the same place.
+    matches: dict[tuple[int, int], CodeMatch] = {}
+    origin = TextPosition(byte_offset=0, char_offset=0, line=1, column=1)
+    for region in component.regions:
+        origin = _advance(origin, source, region.start)
+        pattern = target.patterns.get(region.language)
+        if pattern is not None:
+            for match in _match_region(pattern, region, origin, source):
+                span = match.chunks[0]
+                matches.setdefault((span.start.char_offset, span.end.char_offset), match)
+    if matches:
+        yield FileMatches(
+            path=target.display,
+            source=source,
+            matches=sorted(matches.values(), key=lambda m: m.chunks[0].start.char_offset),
+        )
+
+
+def _advance(position: TextPosition, source: str, char_offset: int) -> TextPosition:
+    """The position of ``char_offset``, counted from an earlier ``position``."""
+    passed = source[position.char_offset : char_offset]
+    newlines = passed.count("\n")
+    return TextPosition(
+        byte_offset=position.byte_offset + len(passed.encode()),
+        char_offset=char_offset,
+        line=position.line + newlines,
+        column=len(passed) - passed.rfind("\n") if newlines else position.column + len(passed),
+    )
+
+
+def _match_region(
+    pattern: CodePattern, region: VueRegion, origin: TextPosition, source: str
+) -> Iterator[CodeMatch]:
+    """Match a region that starts at ``origin``, with positions and text of the file."""
+    # The closing parenthesis is on a new line in case the code ends in a "//" comment.
+    prefix, suffix = ("(", "\n)") if region.is_expression else ("", "")
+    lead = len(prefix)
+
+    def in_file(position: TextPosition) -> TextPosition:
+        first_line = position.line == 1
+        return TextPosition(
+            byte_offset=origin.byte_offset + position.byte_offset - lead,
+            char_offset=origin.char_offset + position.char_offset - lead,
+            line=origin.line + position.line - 1,
+            column=origin.column + position.column - 1 - lead if first_line else position.column,
+        )
+
+    def chunks_in_file(chunks: list[Chunk]) -> list[Chunk]:
+        spans = [(in_file(chunk.start), in_file(chunk.end)) for chunk in chunks]
+        return [Chunk(source[s.char_offset : e.char_offset], s, e) for s, e in spans]
+
+    for match in pattern.match_source(prefix + region.code + suffix):
+        # The parentheses are not in the file: drop a match that includes them.
+        if all(
+            lead <= chunk.start.char_offset and chunk.end.char_offset <= lead + len(region.code)
+            for chunk in match.chunks
+        ):
+            yield CodeMatch(
+                kind=match.kind,
+                chunks=chunks_in_file(match.chunks),
+                captures={name: chunks_in_file(c) for name, c in match.captures.items()},
+            )
+
+
 class Grep:
     """A single grep run. :meth:`run` matches each file as it's listed and streams
     results as they complete. After ``run`` is exhausted, :attr:`unusable` /
@@ -273,6 +380,7 @@ class Grep:
         self._req = req
         self._compiler = _PatternCompiler(req.pattern)
         self._target_count = 0
+        self._vue_warnings: dict[str, GrepWarning] = {}
 
     def run(self, emit: Callable[[FileMatches | GrepWarning], object]) -> None:
         """Match the request, calling ``emit`` with each file's matches and each
@@ -290,7 +398,12 @@ class Grep:
         thread, for warnings), so a consumer that does I/O must serialize it itself.
         """
 
-        def _match(item: _Target) -> None:
+        def _match(item: _Target | _VueTarget) -> None:
+            if isinstance(item, _VueTarget):
+                for vue_result in _match_vue_file(item):
+                    if isinstance(vue_result, FileMatches) or self._is_new(vue_result):
+                        emit(vue_result)
+                return
             result = _match_file(item)
             if result is not None:  # None = binary / prefiltered / no match (skip)
                 emit(result)
@@ -303,6 +416,12 @@ class Grep:
                     self._target_count += 1
                     pool.submit(_match, item)
             # ThreadPoolExecutor.__exit__ waits for every submitted match to finish.
+
+    def _is_new(self, warning: GrepWarning) -> bool:
+        """Whether this warning about a Vue component hasn't been given yet: many
+        components can have the same kind of block that isn't searched. Threads race
+        here, and ``setdefault`` is atomic."""
+        return self._vue_warnings.setdefault(warning.message, warning) is warning
 
     @property
     def failed_languages(self) -> list[str]:
