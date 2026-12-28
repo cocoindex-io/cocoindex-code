@@ -12,6 +12,13 @@ import numpy as np
 from .schema import QueryResult
 from .shared import EMBEDDER, QUERY_EMBED_PARAMS, SQLITE_DB
 
+# sqlite-vec rejects a KNN query whose k is larger than this.
+_MAX_KNN_K = 4096
+# A path-filtered search reads a KNN prefix of 4x the rows it needs, and at
+# least this many. When that prefix holds too few path matches, a full scan
+# costs about as much as a larger prefix would, so it answers instead.
+_PATH_KNN_MIN_K = 1000
+
 
 def _l2_to_score(distance: float) -> float:
     """Convert L2 distance to cosine similarity (exact for unit vectors)."""
@@ -71,6 +78,56 @@ def _knn_query(
     )
 
 
+def _path_knn_query(
+    conn: sqlite3.Connection,
+    embedding_bytes: bytes,
+    limit: int,
+    offset: int,
+    languages: list[str] | None,
+    paths: list[str],
+) -> list[tuple[Any, ...]] | None:
+    """Return a page of the nearest rows matching *paths*, read from a KNN prefix.
+
+    vec0 cannot filter a KNN query on an auxiliary column such as `file_path`,
+    so the query computes each row's path match next to it.
+
+    Returns None when the full scan must answer instead: for more than one
+    distinct language, a limit below 1 or a negative offset (whose SQL meaning
+    the full scan keeps), or a page that ends past `_MAX_KNN_K`; when the
+    prefix holds fewer than `offset + limit` matches and is not the whole
+    partition; and when a row has no distance. A missing distance means a
+    stored vector has a NaN component, and such a vector can also hide real
+    neighbors from the KNN plan, so the prefix can't be trusted.
+    """
+    distinct_languages = set(languages or ())
+    wanted = offset + limit
+    if len(distinct_languages) > 1 or limit <= 0 or offset < 0 or wanted > _MAX_KNN_K:
+        return None
+    language = distinct_languages.pop() if distinct_languages else None
+
+    path_match = " OR ".join("file_path GLOB ?" for _ in paths)
+    language_clause = "AND language = ?" if language is not None else ""
+    sql = f"""
+        SELECT file_path, language, content, start_line, end_line, distance,
+               ({path_match}) AS path_matches
+        FROM code_chunks_vec
+        WHERE embedding MATCH ? AND k = ? {language_clause}
+        ORDER BY distance
+    """
+    k = min(_MAX_KNN_K, max(4 * wanted, _PATH_KNN_MIN_K))
+    params: list[Any] = [*paths, embedding_bytes, k]
+    if language is not None:
+        params.append(language)
+    prefix = conn.execute(sql, params).fetchall()
+    if any(row[5] is None for row in prefix):
+        return None
+    matches = [row[:6] for row in prefix if row[6]]
+    # A prefix shorter than k is the whole partition.
+    if len(matches) >= wanted or len(prefix) < k:
+        return matches[offset:wanted]
+    return None
+
+
 def _full_scan_query(
     conn: sqlite3.Connection,
     embedding_bytes: bytes,
@@ -127,7 +184,8 @@ async def query_codebase(
 
     Uses sqlite-vec's vec0 virtual table for indexed nearest-neighbor search.
     Language filtering uses vec0 partition keys for exact index-level filtering.
-    Path filtering triggers a full scan with distance computation.
+    Path filtering keeps the path matches of a KNN prefix, and falls back to a
+    full scan with distance computation when no prefix can answer.
     """
     if not target_sqlite_db_path.exists():
         raise RuntimeError(
@@ -151,7 +209,10 @@ async def query_codebase(
 
     with db.readonly() as conn:
         if paths:
-            rows = _full_scan_query(conn, embedding_bytes, limit, offset, languages, paths)
+            path_rows = _path_knn_query(conn, embedding_bytes, limit, offset, languages, paths)
+            if path_rows is None:
+                path_rows = _full_scan_query(conn, embedding_bytes, limit, offset, languages, paths)
+            rows = path_rows
         elif not languages or len(languages) == 1:
             lang = languages[0] if languages else None
             rows = _knn_query(conn, embedding_bytes, limit + offset, lang)
