@@ -101,8 +101,7 @@ def matches(tmp_path: Path, source: str | bytes, pattern: str) -> list[str]:
         (r"notify(\(A*\))", ["14:29 notify(user)"]),
         (r"format(\(A*\))", ["17:11 format(total)"]),
         (r"\X === 0", ["16:23 total === 0"]),
-        # Styles are not searched, and are not taken for markup or script.
-        (r"color: red", []),
+        (r"color: red", ["22:5 color: red"]),
     ],
 )
 def test_script_markup_and_expressions(tmp_path: Path, pattern: str, expected: list[str]) -> None:
@@ -246,6 +245,27 @@ def test_nested_templates(tmp_path: Path) -> None:
     assert slot == "3:1 <template #a><b>{{ f(1) }}</template>"
 
 
+def test_styles(tmp_path: Path) -> None:
+    source = (
+        "<style>\n.a { color: red; &:hover { width: calc(1px + var(--gap)) } }\n</style>\n"
+        "<style lang='postcss' module>.b::after { content: '→'; color: v-bind(tone) }</style>\n"
+        '<style lang="css">\n@media (width > 9px) { .c { color: blue } }\n</style>\n'
+        "<style lang='scss'>.d { color: green }</style>\n"
+        "<script lang='ts'>f(1)</script>\n"
+        "<template><p style='color: pink' :class='g<T>(1)' /></template>\n"
+    )
+    assert matches(tmp_path, source, r"color: \X") == [
+        "2:6 color: red",
+        "4:56 color: v-bind(tone)",
+        "6:29 color: blue",
+    ]
+    assert matches(tmp_path, source, r"var(\X)") == ["2:46 var(--gap)"]
+    assert matches(tmp_path, source, r"g<\T>(1)") == ["10:42 g<T>(1)"]
+    found, _ = grep(tmp_path, source, r"\F(\(A*\))", languages={"css"})
+    assert "4:63 v-bind(tone)" in found
+    assert not any(text.startswith(("8:", "9:", "10:")) for text in found)
+
+
 def test_language_filter_excludes_other_code(tmp_path: Path) -> None:
     found, _ = grep(tmp_path, COMPONENT, r"\X", languages={"html"})
     assert "9:3" in {text.split(" ")[0] for text in found}
@@ -285,7 +305,7 @@ def test_block_in_another_language_warns_once(tmp_path: Path) -> None:
         "<script></script>\n<template></template>\n",
         "<script setup />\n<template />\n",
         '<script src="./f.js"></script>\n',
-        "<i18n>f(1)</i18n>\n<docs>\n<A :a='f(1)' />\n</docs>\n<style>f(1)</style>\n",
+        "<i18n>f(1)</i18n>\n<docs>\n<A :a='f(1)' />\n</docs>\n<style lang='scss'>f(1)</style>\n",
         "<!--\n<script>\nf(1)\n</script>\n-->\n",
         "f(1)\n",
     ],
@@ -340,9 +360,13 @@ def test_closing_tag_in_a_string_ends_the_script(tmp_path: Path) -> None:
             "<script>\nf(1)\n\n<template>\n<b :a='f(2)' />\n</template>\n",
             ["2:1 f(1)", "5:8 f(2)"],
         ),
-        ("<script>\nf(1)\n<style>\nf(0)\n</style>\n", ["2:1 f(1)"]),
+        ("<script>\nf(1)\n<style>\nf(2)\n</style>\n", ["2:1 f(1)", "4:1 f(2)"]),
+        ("<style>\nf(1)\n<script>\nf(2)\n", ["2:1 f(1)", "4:1 f(2)"]),
         ("<template>\n<b>{{ f(1) }}\n", ["2:7 f(1)"]),
-        ("<template>\n<b>{{ f(1) }}\n<Style>\n{{ f(0) }}\n</Style>\n", ["2:7 f(1)"]),
+        (
+            "<template>\n<b>{{ f(1) }}\n<Style lang='less'>\n{{ f(0) }}\n</Style>\n",
+            ["2:7 f(1)"],
+        ),
         (
             "<template>\n<b>{{ f(1) }}\n\n<script>\nf(2)\n</script>\n",
             ["2:7 f(1)", "5:1 f(2)"],
@@ -372,7 +396,10 @@ def test_closing_tag_in_a_string_ends_the_script(tmp_path: Path) -> None:
         ("<template>\n{{ f(1)\n</template>\n<script>\nf(2)\n</script>\n", ["5:1 f(2)"]),
         ("<template>\n<!-- f(1)\n</template>\n<script>\nf(2)\n</script>\n", ["5:1 f(2)"]),
         ("<!-- f(1)\n<script>\nf(2)\n</script>\n", ["3:1 f(2)"]),
-        ("<docs>\nf(1)\n<style>\nf(1)\n</style>\n<script>\nf(2)\n</script>\n", ["7:1 f(2)"]),
+        (
+            "<docs>\nf(0)\n<style>\nf(1)\n</style>\n<script>\nf(2)\n</script>\n",
+            ["4:1 f(1)", "7:1 f(2)"],
+        ),
         # Only a block's own tag at the start of a line ends the script.
         ("<script>\nf('<template>')\n<templates>f(2)", ["2:1 f('<template>')", "3:12 f(2)"]),
         ("<template>\n</b></template>\n<script>\nf(2)\n</script>\n", ["4:1 f(2)"]),

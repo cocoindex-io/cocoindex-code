@@ -377,11 +377,11 @@ and `.gitignore`; otherwise it scans all supported source files under the path.
 
 In a Vue component (`.vue`) the pattern is matched against each part in its own
 language: `<script>` as JavaScript or TypeScript (by its `lang`), `<template>` as
-HTML, and the template's expressions (`{{ … }}`, `:rows="…"`, `@click="…"`,
-`v-if="…"`) in the language of the script. `--lang vue` selects all of it, and
-`--lang typescript` also the TypeScript in components. Styles and custom blocks are
-not searched; a `<template lang="pug">` or a script in another language gives a
-warning.
+HTML, the template's expressions (`{{ … }}`, `:rows="…"`, `@click="…"`,
+`v-if="…"`) in the language of the script, and `<style>` as CSS. `--lang vue` selects
+all of it, and `--lang typescript` also the TypeScript in components. Custom blocks
+are not searched, nor are styles in SCSS, Less and the like, just as `.scss` files
+aren't; a `<template lang="pug">` or a script in another language gives a warning.
 
 Results stream to the terminal file-by-file as each match is found (in completion
 order, since files are matched in parallel) rather than all at once at the end.

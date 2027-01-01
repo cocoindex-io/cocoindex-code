@@ -1,9 +1,9 @@
 """Finds the code embedded in a Vue single-file component (``.vue``).
 
-A component mixes languages: ``<script>`` blocks, an HTML ``<template>``, and script
+A component mixes languages: ``<script>`` blocks, an HTML ``<template>``, script
 expressions inside the template (``{{ total }}``, ``:rows="users"``,
-``@click="save(row)"``). A grammar covers one language, so :func:`split_vue` cuts the
-file into regions that can each be parsed on their own.
+``@click="save(row)"``) and ``<style>`` blocks. A grammar covers one language, so
+:func:`split_vue` cuts the file into regions that can each be parsed on their own.
 
 Blocks, tags and expressions are recognized the way ``@vue/compiler-sfc`` does it. The
 compiler rejects a broken file, though, while a search should still cover the rest of
@@ -26,7 +26,9 @@ _SCRIPT_LANGUAGES = {
     "tsx": "tsx",
 }
 
-VUE_LANGUAGES = ("html", *dict.fromkeys(_SCRIPT_LANGUAGES.values()))
+_STYLE_LANGUAGES = {"": "css", "css": "css", "postcss": "css"}
+
+VUE_LANGUAGES = ("html", "css", *dict.fromkeys(_SCRIPT_LANGUAGES.values()))
 """Every language a :class:`VueRegion` can have."""
 
 
@@ -53,14 +55,15 @@ class VueComponent(NamedTuple):
     """Ordered by start. The template's expressions lie inside its ``html`` region."""
 
     unsupported: list[str]
-    """Opening tags of the blocks in a language that can't be searched, e.g.
-    ``<template lang="pug">``."""
+    """Opening tags of the scripts and templates in a language that can't be searched,
+    e.g. ``<template lang="pug">``."""
 
 
 def split_vue(source: str) -> VueComponent:
     """Split the text of a ``.vue`` file into regions of one language each."""
     scripts: list[VueRegion] = []
     markup: list[VueRegion] = []
+    styles: list[VueRegion] = []
     expressions: list[_Expression] = []
     unsupported: list[str] = []
     for block in _iter_blocks(source):
@@ -70,6 +73,9 @@ def split_vue(source: str) -> VueComponent:
         elif block.name == "script" and block.lang in _SCRIPT_LANGUAGES:
             language = _SCRIPT_LANGUAGES[block.lang]
             scripts.append(VueRegion(language, block.start, source[block.start : block.end]))
+        elif block.name == "style" and block.lang in _STYLE_LANGUAGES:
+            language = _STYLE_LANGUAGES[block.lang]
+            styles.append(VueRegion(language, block.start, source[block.start : block.end]))
         elif block.name in ("script", "template"):
             # An unclosed quote can make the value of `lang` run on for many lines.
             lang = " ".join(block.lang[:20].split())
@@ -78,7 +84,7 @@ def split_vue(source: str) -> VueComponent:
     # The compiler wants every script of a component in one language, and reads the
     # template's expressions in it.
     language = scripts[0].language if scripts else _SCRIPT_LANGUAGES[""]
-    regions = scripts + markup
+    regions = scripts + markup + styles
     for e in expressions:
         code = source[e.start : e.end]
         regions.append(VueRegion(language, e.start, code, is_expression=not e.statements))

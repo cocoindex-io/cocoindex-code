@@ -62,7 +62,7 @@ The daemon idle-exits after `daemon.idle_timeout_minutes` (default 180, 0 = neve
 
 **`grep.py`** — Structural code search (`ccc grep`) using CocoIndex's `code_match`. Runs entirely locally with no daemon or index. Matches in parallel, streams results per file.
 
-**`_vue.py`** — Splits a Vue component into regions of one language each (scripts, the template as HTML, the template's expressions), so `grep.py` can match every region with the pattern for its language. Follows the tokenizer of `@vue/compiler-sfc`, but keeps going on broken files.
+**`_vue.py`** — Splits a Vue component into regions of one language each (scripts, the template as HTML, the template's expressions, styles), so `grep.py` can match every region with the pattern for its language. Follows the tokenizer of `@vue/compiler-sfc`, but keeps going on broken files.
 
 **`chunking.py`** — Public `Chunk` type and the `CHUNKER_REGISTRY` context key. Custom chunkers in `settings.yml` are resolved at daemon startup and injected via this context.
 
