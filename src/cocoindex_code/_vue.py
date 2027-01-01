@@ -26,7 +26,8 @@ _SCRIPT_LANGUAGES = {
     "tsx": "tsx",
 }
 
-_STYLE_LANGUAGES = {"": "css", "css": "css", "postcss": "css"}
+# The CSS grammar also covers `.scss` files.
+_STYLE_LANGUAGES = dict.fromkeys(("", "css", "postcss", "scss"), "css")
 
 VUE_LANGUAGES = ("html", "css", *dict.fromkeys(_SCRIPT_LANGUAGES.values()))
 """Every language a :class:`VueRegion` can have."""
@@ -355,6 +356,9 @@ def _iter_interpolations(source: str, start: int, end: int) -> Iterator[_Express
 
 
 _DIRECTIVE = re.compile(r"(v-[^:.]+|[:.@#])(?::?\[(.+?)\](?![^.]))?")
+# `:id` without a value is short for `:id="id"`. (So is `:user-id` for
+# `:user-id="userId"`, but that name is not in the file.)
+_SAME_NAME = re.compile(r"(?:v-bind:|[:.])((?!\d)\w+)(?![^.])")
 _FOR_SEPARATOR = re.compile(r"\s(?:in|of)\s+(?=\S)", re.ASCII)
 
 
@@ -367,7 +371,10 @@ def _iter_directive_expressions(attribute: _Attribute) -> Iterator[_Expression]:
     if directive[2]:
         yield _Expression(attribute.start + directive.start(2), attribute.start + directive.end(2))
     start, end = attribute.value_start, attribute.value_start + len(attribute.value)
-    if directive[1] == "v-for" and (separator := _FOR_SEPARATOR.search(attribute.value)):
+    if start == attribute.start:  # no value
+        if same_name := _SAME_NAME.match(attribute.name):
+            yield _Expression(start + same_name.start(1), start + same_name.end(1))
+    elif directive[1] == "v-for" and (separator := _FOR_SEPARATOR.search(attribute.value)):
         # `(user, index) in users`: the variables, then the list.
         yield _Expression(start, start + separator.start())
         yield _Expression(start + separator.end(), end)

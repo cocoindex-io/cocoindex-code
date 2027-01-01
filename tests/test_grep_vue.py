@@ -144,10 +144,14 @@ def test_script_markup_and_expressions(tmp_path: Path, pattern: str, expected: l
         ('<A :[key]="b" />', r"\X", ["key", "b"]),
         ('<A :[a[0]]="b" />', r"\X[0]", ["a[0]"]),
         ('<A v-slot:[name(1)].x="b" />', r"name(\*)", ["name(1)"]),
+        # A binding without a value is the variable of the same name.
+        ("<A :b :c.prop v-bind:d .e />", r"\X", ["b", "c", "d", "e"]),
+        ("<A :b='' :d-e :1 :f:g v-bind />", r"\X", []),
+        ("<A :b/>", "b", ["b"]),
         # ">" and tags inside a value don't end the tag.
         ('<A :a="b > c" :d="e(\'</p>\')" />', r"e(\*)", ["e('</p>')"]),
         # Plain attributes and names are not code.
-        ('<A a="b" v-else :c />', r"\X", []),
+        ('<A a="b" v-else v-slot:c #d @e :[f] />', r"\X", ["f"]),
         ("{{ a < b && c(1) }}", r"c(\*)", ["c(1)"]),
         ("{{ `</template>` }}{{ c(1) }}", r"c(\*)", ["c(1)"]),
         ("{{}}{{ }}{{ c }}", r"\X", ["c"]),
@@ -250,20 +254,23 @@ def test_styles(tmp_path: Path) -> None:
         "<style>\n.a { color: red; &:hover { width: calc(1px + var(--gap)) } }\n</style>\n"
         "<style lang='postcss' module>.b::after { content: '→'; color: v-bind(tone) }</style>\n"
         '<style lang="css">\n@media (width > 9px) { .c { color: blue } }\n</style>\n'
-        "<style lang='scss'>.d { color: green }</style>\n"
+        "<style lang='less'>.d { color: green }</style>\n"
         "<script lang='ts'>f(1)</script>\n"
+        "<style lang='scss'>.e { @include f($gap); color: gold }</style>\n"
         "<template><p style='color: pink' :class='g<T>(1)' /></template>\n"
     )
     assert matches(tmp_path, source, r"color: \X") == [
         "2:6 color: red",
         "4:56 color: v-bind(tone)",
         "6:29 color: blue",
+        "10:43 color: gold",
     ]
+    assert matches(tmp_path, source, r"@include \X") == ["10:25 @include f($gap)"]
     assert matches(tmp_path, source, r"var(\X)") == ["2:46 var(--gap)"]
-    assert matches(tmp_path, source, r"g<\T>(1)") == ["10:42 g<T>(1)"]
+    assert matches(tmp_path, source, r"g<\T>(1)") == ["11:42 g<T>(1)"]
     found, _ = grep(tmp_path, source, r"\F(\(A*\))", languages={"css"})
     assert "4:63 v-bind(tone)" in found
-    assert not any(text.startswith(("8:", "9:", "10:")) for text in found)
+    assert not any(text.startswith(("8:", "9:", "11:")) for text in found)
 
 
 def test_language_filter_excludes_other_code(tmp_path: Path) -> None:
@@ -305,7 +312,7 @@ def test_block_in_another_language_warns_once(tmp_path: Path) -> None:
         "<script></script>\n<template></template>\n",
         "<script setup />\n<template />\n",
         '<script src="./f.js"></script>\n',
-        "<i18n>f(1)</i18n>\n<docs>\n<A :a='f(1)' />\n</docs>\n<style lang='scss'>f(1)</style>\n",
+        "<i18n>f(1)</i18n>\n<docs>\n<A :a='f(1)' />\n</docs>\n<style lang='sass'>f(1)</style>\n",
         "<!--\n<script>\nf(1)\n</script>\n-->\n",
         "f(1)\n",
     ],
