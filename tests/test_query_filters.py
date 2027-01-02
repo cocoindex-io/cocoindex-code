@@ -223,13 +223,9 @@ def test_checked_passes_through_rows_with_distances() -> None:
 
 
 class _QueryEmbedder:
-    """Embeds every query as `_QUERY` and counts the calls."""
-
-    def __init__(self) -> None:
-        self.calls = 0
+    """Embeds every query as `_QUERY`."""
 
     async def embed(self, text: str, **kwargs: Any) -> np.ndarray:
-        self.calls += 1
         return np.frombuffer(_QUERY, dtype=np.float32).copy()
 
 

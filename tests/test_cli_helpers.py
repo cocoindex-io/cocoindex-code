@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import click
 import pytest
 
 from cocoindex_code import cli
@@ -385,7 +386,7 @@ def test_search_rejects_out_of_range_paging(
     result = CliRunner().invoke(app, ["search", "query", *args])
 
     assert result.exit_code == 2, result.output
-    assert option in result.output
+    assert option in click.unstyle(result.output)
 
 
 # ---------------------------------------------------------------------------
