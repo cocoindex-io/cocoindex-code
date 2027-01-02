@@ -10,8 +10,6 @@
 
 CocoIndex Code provides AST-based semantic search for your codebase, built on the [CocoIndex](https://github.com/cocoindex-io/cocoindex) Rust data transformation engine. Use it from the CLI or connect Claude, Codex, Cursor, and other coding agents through a [Skill](#skill-recommended) or [MCP](#mcp-server).
 
-- 70% token savings.
-- 1 min setup with default settings.
 
 <div align="center">
 
@@ -19,6 +17,7 @@ CocoIndex Code provides AST-based semantic search for your codebase, built on th
 [![GitHub](https://img.shields.io/github/stars/cocoindex-io/cocoindex?color=5B5BD6)](https://github.com/cocoindex-io/cocoindex)
 [![Documentation](https://img.shields.io/badge/Documentation-394e79?logo=readthedocs&logoColor=00B9FF)](https://cocoindex.io/docs/getting_started/quickstart)
 [![License](https://img.shields.io/badge/license-Apache%202.0-5B5BD6?logoColor=white)](https://opensource.org/licenses/Apache-2.0)
+[![cocoindex-code MCP server](https://glama.ai/mcp/servers/cocoindex-io/cocoindex-code/badge)](https://glama.ai/mcp/servers/cocoindex-io/cocoindex-code)
 <!--[![PyPI - Downloads](https://img.shields.io/pypi/dm/cocoindex)](https://pypistats.org/packages/cocoindex) -->
 [![PyPI Downloads](https://static.pepy.tech/badge/cocoindex/month)](https://pepy.tech/projects/cocoindex)
 [![CI](https://github.com/cocoindex-io/cocoindex/actions/workflows/CI.yml/badge.svg?event=push&color=5B5BD6)](https://github.com/cocoindex-io/cocoindex/actions/workflows/CI.yml)
@@ -90,7 +89,11 @@ For Claude Code users, this repository is also a [plugin marketplace](https://co
 /plugin install cocoindex-code@cocoindex-code
 ```
 
-This bundles the same `ccc` skill, with version pinning and `/plugin marketplace update` for updates. The repository also ships `hooks/hooks.json` and `.mcp.json` for Grok (and Claude Code plugin installs that load those files); Claude users who want skill-only search can rely on the skill alone and add MCP manually in the [MCP Server](#mcp-server) section below instead of using the bundled `.mcp.json`.
+This bundles the same `ccc` skill, with version pinning and `/plugin marketplace update` for updates.
+
+A skill-only copy of the plugin, with no hooks and no MCP server, lives in [`plugins/cocoindex-code/`](plugins/cocoindex-code/) for the Claude plugin directory: the same `ccc` skill, an icon and a short README, nothing else.
+
+The repository also ships `hooks/hooks.json` and `.mcp.json` for Grok (and Claude Code plugin installs that load those files); Claude users who want skill-only search can rely on the skill alone and add MCP manually in the [MCP Server](#mcp-server) section below instead of using the bundled `.mcp.json`.
 
 #### Grok plugin
 
@@ -160,6 +163,20 @@ Then restart the session (`/reload-plugins` does not reload extensions). Require
 OMP does **not** execute Claude `hooks/hooks.json` command hooks. The TypeScript extension is the OMP equivalent of the Claude/Grok SessionStart + PostToolUse pair.
 
 Skill-only (no MCP, no auto-index): install the skill via `npx skills add cocoindex-io/cocoindex-code`, or run `ccc search` / `ccc index` from the shell.
+
+#### Gemini CLI extension
+
+[Gemini CLI](https://github.com/google-gemini/gemini-cli) installs the repository as an extension (`gemini-extension.json`): the `ccc mcp` server, plus `GEMINI.md`, the `ccc` skill's instructions as the extension's context file.
+
+```bash
+gemini extensions install https://github.com/cocoindex-io/cocoindex-code
+```
+
+Requires `ccc` on `PATH` (`uv tool install --upgrade 'cocoindex-code[full]'`). Update with `gemini extensions update cocoindex-code`.
+
+#### Agent Plugins manifests
+
+The repository root also carries `plugin.json` and `mcp.json` in the [Agent Plugins](https://agent-plugins.org/) format, for Codex and other clients that read that standard: the `ccc` skill under `skills/` and the same `ccc mcp` server that the Codex line in the [MCP Server](#mcp-server) section registers by hand.
 
 ### MCP Server
 
@@ -295,6 +312,7 @@ The background daemon starts automatically on first use.
 | `ccc search <query>` | Semantic search across the codebase |
 | `ccc grep <pattern> [path]` | Structural code search by example (no index needed) |
 | `ccc status` | Show index stats (chunk count, file count, language breakdown) |
+| `ccc duplicates` | Group similar chunks from the existing index |
 | `ccc mcp` | Run as MCP server in stdio mode |
 | `ccc doctor` | Run diagnostics — checks settings, daemon, model, file matching, and index health |
 | `ccc reset` | Delete index databases. `--all` also removes settings. `-f` skips confirmation. |
@@ -314,6 +332,27 @@ ccc search --refresh database schema                 # update index first, then 
 ```
 
 By default, `ccc search` scopes results to your current working directory (relative to the project root). Use `--path` to override.
+
+### Find similar code across a repository
+
+Build the index with `ccc index` before running `ccc duplicates`.
+
+```bash
+ccc duplicates                                          # whole index, default threshold 0.95
+ccc duplicates --lang python --path 'src/*'             # filter by language and path
+ccc duplicates --threshold 0.98 --min-lines 10 --json   # near-identical chunks of 10+ lines
+```
+
+The command reads stored embeddings without running the model or refreshing
+the index. Each group is connected by pairs that score at or above
+`--threshold` (default 0.95). Two chunks in the same group can be connected
+through a third chunk even if their own score is below the threshold, so a
+lower threshold can merge many loosely related chunks into one large group.
+Chunks of the same file whose line ranges overlap never match each other,
+because the indexer overlaps neighboring chunks. Treat similarity groups as
+candidates for manual review. The exact comparison takes quadratic time in
+the number of selected chunks, so use file and language filters on large
+indexes.
 
 ### Structural Search (`ccc grep`)
 
@@ -691,6 +730,34 @@ def my_chunker(path: Path, content: str) -> tuple[str | None, list[Chunk]]:
 
 See [`src/cocoindex_code/chunking.py`](./src/cocoindex_code/chunking.py) for the public types and [`tests/example_toml_chunker.py`](./tests/example_toml_chunker.py) for a complete example.
 
+### Compare models and file filters side by side
+
+To compare embedding models on one checkout, give each model its own configuration: `COCOINDEX_CODE_DIR` holds its global settings and daemon, and `COCOINDEX_CODE_DB_PATH_MAPPING` places its index databases. A shell function per configuration keeps them apart:
+
+```bash
+ccc_a() { COCOINDEX_CODE_DIR="$HOME/.ccc-a" COCOINDEX_CODE_DB_PATH_MAPPING="$HOME=$HOME/.ccc-a/db" ccc "$@"; }
+ccc_b() { COCOINDEX_CODE_DIR="$HOME/.ccc-b" COCOINDEX_CODE_DB_PATH_MAPPING="$HOME=$HOME/.ccc-b/db" ccc "$@"; }
+
+ccc_a init && ccc_a index
+ccc_b init && ccc_b index
+ccc_a search "parse configuration"
+ccc_b search "parse configuration"
+```
+
+Run these from inside the project: with a custom `COCOINDEX_CODE_DIR`, `ccc index` doesn't refuse to initialize your home directory. The recipe is for a local install: in the Docker image, `ccc` is the `docker exec` wrapper, which forwards only `COCOINDEX_CODE_HOST_CWD`, and the image sets its own `COCOINDEX_CODE_DIR` and database mapping, so both functions would reach the same configuration.
+
+Each `init` asks for that configuration's model and writes its own `global_settings.yml`, and each configuration runs its own daemon. Both read the project's `.cocoindex_code/settings.yml`, so they index the same files. Run every command through its function: `ccc_b status` shows where B's index is, and `ccc_b reset` deletes only B's databases (`ccc_b reset --all` would also delete the shared `settings.yml`). For an MCP server, set both variables in its `env`. The mapping above covers projects under `$HOME`; for a project elsewhere, add an entry for a directory above it with its own target, such as `"$HOME=$HOME/.ccc-a/db,/srv/work=$HOME/.ccc-a/db-srv"` (see [Custom Database Location](#custom-database-location)). The mapping is matched against the project's real path, with symlinks resolved. Without a match, both configurations keep their databases in the project's `.cocoindex_code/`, and each `index` run overwrites the other's index.
+
+To compare file filters, use a second checkout, which has its own settings and index. `ccc init` writes default settings there, so copy the original's settings after it, and both checkouts start from the same chunkers, language overrides and patterns:
+
+```bash
+git worktree add ../repo-filters
+(cd ../repo-filters && ccc init)
+cp .cocoindex_code/settings.yml ../repo-filters/.cocoindex_code/
+```
+
+A worktree has only committed files, so uncommitted work in the original isn't indexed there. Edit `include_patterns` and `exclude_patterns` in that checkout's `.cocoindex_code/settings.yml`, then run `ccc index` there.
+
 ## Embedding Models
 
 With the `[full]` extra installed, `ccc init` defaults to a local SentenceTransformers model ([Snowflake/snowflake-arctic-embed-xs](https://huggingface.co/Snowflake/snowflake-arctic-embed-xs)) — no API key required. To use a different model, edit `~/.cocoindex_code/global_settings.yml`.
@@ -869,6 +936,7 @@ embedding:
 | java | | `.java` |
 | javascript | js | `.js` |
 | json | | `.json` |
+| julia | | `.jl` |
 | kotlin | | `.kt`, `.kts` |
 | lua | | `.lua` |
 | markdown | md | `.md`, `.mdx` |

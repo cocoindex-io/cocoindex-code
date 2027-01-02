@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -184,6 +186,41 @@ def test_resolve_default_path_from_project_root(
     monkeypatch.chdir(project_root)
     result = resolve_default_path(project_root)
     assert result is None
+
+
+_NO_WILDCARD_NAMES_ON_WINDOWS = pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows file names cannot hold ? or *"
+)
+
+
+@pytest.mark.parametrize(
+    ("directory", "sibling"),
+    [
+        ("app/[slug]", "app/s"),
+        ("app/blog/[...slug]", "app/blog/g"),
+        pytest.param("docs/what?", "docs/whatx", marks=_NO_WILDCARD_NAMES_ON_WINDOWS),
+        pytest.param("src/a*b", "src/aZZb", marks=_NO_WILDCARD_NAMES_ON_WINDOWS),
+    ],
+)
+def test_resolve_default_path_matches_the_directory_literally(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, directory: str, sibling: str
+) -> None:
+    """GLOB wildcards in a directory name match only themselves."""
+    project_root = tmp_path / "project"
+    subdir = project_root / directory
+    subdir.mkdir(parents=True)
+    monkeypatch.chdir(subdir)
+
+    pattern = resolve_default_path(project_root)
+
+    assert pattern is not None
+    conn = sqlite3.connect(":memory:")
+    matches = [
+        path
+        for path in (f"{directory}/page.tsx", f"{sibling}/page.tsx")
+        if conn.execute("SELECT ? GLOB ?", (path, pattern)).fetchone()[0]
+    ]
+    assert matches == [f"{directory}/page.tsx"]
 
 
 def test_resolve_default_path_outside_project(

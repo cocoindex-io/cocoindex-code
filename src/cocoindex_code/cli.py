@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import glob
 import os
 import sys
 import threading
@@ -19,10 +20,10 @@ if TYPE_CHECKING:
         DoctorCheckResult,
         IndexingProgress,
         ProjectStatusResponse,
-        SearchResponse,
     )
 
 from ._version import __version__
+from .protocol import SearchResponse
 from .settings import (
     DEFAULT_ST_MODEL,
     EmbeddingSettings,
@@ -181,7 +182,10 @@ def resolve_default_path(project_root: Path) -> str | None:
         return None
     if rel == Path("."):
         return None
-    return f"{rel.as_posix()}/*"
+    # Directory names can hold GLOB wildcards, as in Next.js and SvelteKit
+    # routes such as `app/[slug]`. `glob.escape` puts each one in a
+    # one-character class, which SQLite's GLOB also matches literally.
+    return f"{glob.escape(rel.as_posix())}/*"
 
 
 def _format_progress(progress: IndexingProgress) -> str:
@@ -286,6 +290,20 @@ def _run_index_with_progress(project_root: str) -> None:
         raise _typer.Exit(code=1)
 
 
+def _fetch_project_status(project_root: str) -> ProjectStatusResponse:
+    """Ask the daemon for the project's index status. Exits on failure."""
+    from . import client as _client
+
+    try:
+        return _client.project_status(project_root)
+    except RuntimeError as e:
+        # Let DaemonStartError propagate to the decorator for consistent handling.
+        if isinstance(e, _client.DaemonStartError):
+            raise
+        _typer.echo(f"Failed to get project status: {e}", err=True)
+        raise _typer.Exit(code=1)
+
+
 def _search_with_wait_spinner(
     project_root: str,
     query: str,
@@ -294,7 +312,10 @@ def _search_with_wait_spinner(
     limit: int = 10,
     offset: int = 0,
 ) -> SearchResponse:
-    """Run search, showing a spinner if waiting for load-time indexing."""
+    """Run search, showing a spinner if waiting for load-time indexing.
+
+    A failed request comes back as an unsuccessful ``SearchResponse`` carrying the error.
+    """
     from rich.console import Console as _Console
     from rich.live import Live as _Live
     from rich.spinner import Spinner as _Spinner
@@ -311,15 +332,21 @@ def _search_with_wait_spinner(
                 refresh=True,
             )
 
-        resp = _client.search(
-            project_root=project_root,
-            query=query,
-            languages=languages,
-            paths=paths,
-            limit=limit,
-            offset=offset,
-            on_waiting=_on_waiting,
-        )
+        try:
+            resp = _client.search(
+                project_root=project_root,
+                query=query,
+                languages=languages,
+                paths=paths,
+                limit=limit,
+                offset=offset,
+                on_waiting=_on_waiting,
+            )
+        except RuntimeError as e:
+            # Let DaemonStartError propagate to the decorator for consistent handling.
+            if isinstance(e, _client.DaemonStartError):
+                raise
+            resp = SearchResponse(success=False, offset=offset, message=str(e))
 
     return resp
 
@@ -667,12 +694,10 @@ def init(
 @_catch_daemon_start_error
 def index() -> None:
     """Create/update index for the codebase."""
-    from . import client as _client
-
     project_root = str(require_project_root(auto_init=True))
     print_project_header(project_root)
     _run_index_with_progress(project_root)
-    print_index_stats(_client.project_status(project_root))
+    print_index_stats(_fetch_project_status(project_root))
 
 
 @app.command()
@@ -714,10 +739,53 @@ def search(
         sys.stdout.buffer.write(_msgspec.json.encode(resp))
         sys.stdout.buffer.write(b"\n")
         sys.stdout.buffer.flush()
-        if not resp.success:
-            raise _typer.Exit(code=1)
     else:
         print_search_results(resp)
+    if not resp.success:
+        raise _typer.Exit(code=1)
+
+
+@app.command()
+def duplicates(
+    threshold: float = _typer.Option(0.95, min=0.0, max=1.0, help="Minimum cosine similarity"),
+    min_lines: int = _typer.Option(5, min=1, help="Minimum lines per chunk"),
+    lang: list[str] = _typer.Option([], "--lang", help="Filter by language"),
+    path: str | None = _typer.Option(None, "--path", help="Filter by file path glob"),
+    json_output: bool = _typer.Option(False, "--json", help="Output groups as JSON"),
+) -> None:
+    """Find groups of similar chunks in the existing index."""
+    import math
+    import sqlite3
+
+    from ._duplicates import find_duplicate_groups
+
+    if not math.isfinite(threshold):
+        raise _typer.BadParameter("must be finite", param_hint="--threshold")
+    project_root = require_project_root()
+    try:
+        groups = find_duplicate_groups(
+            target_sqlite_db_path(project_root),
+            threshold=threshold,
+            min_lines=min_lines,
+            languages=lang,
+            path=path,
+        )
+    except (sqlite3.Error, ValueError) as exc:
+        _typer.echo(f"Duplicate scan failed: {exc}", err=True)
+        raise _typer.Exit(code=1) from exc
+
+    if json_output:
+        sys.stdout.buffer.write(_msgspec.json.encode(groups) + b"\n")
+        sys.stdout.buffer.flush()
+    elif not groups:
+        _typer.echo("No similar chunks found.")
+    else:
+        for index, group in enumerate(groups, 1):
+            _typer.echo(f"Group {index} ({len(group.chunks)} chunks)")
+            for chunk in group.chunks:
+                _echo_search_text(
+                    f"  {chunk.file_path}:{chunk.start_line}-{chunk.end_line} [{chunk.language}]"
+                )
 
 
 @app.command()
@@ -797,8 +865,6 @@ def grep(
 @_catch_daemon_start_error
 def status() -> None:
     """Show project status."""
-    from . import client as _client
-
     project_root_path = require_project_root()
     project_root = str(project_root_path)
     print_project_header(project_root)
@@ -808,7 +874,7 @@ def status() -> None:
     if db_path.exists():
         _typer.echo(f"Index DB: {format_path_for_display(db_path)}")
 
-    print_index_stats(_client.project_status(project_root))
+    print_index_stats(_fetch_project_status(project_root))
 
 
 @app.command()
@@ -1111,14 +1177,13 @@ def daemon_status() -> None:
 @_catch_daemon_start_error
 def daemon_restart() -> None:
     """Restart the daemon."""
-    from .client import _wait_for_daemon, start_daemon, stop_daemon
+    from .client import bring_up_daemon, stop_daemon
 
     _typer.echo("Stopping daemon...")
     stop_daemon()
 
     _typer.echo("Starting daemon...")
-    proc = start_daemon()
-    _wait_for_daemon(proc=proc)
+    bring_up_daemon()
     _typer.echo("Daemon restarted.")
 
 
@@ -1126,13 +1191,14 @@ def daemon_restart() -> None:
 def daemon_stop() -> None:
     """Stop the daemon."""
     from ._daemon_paths import daemon_pid_path
-    from .client import is_daemon_running, stop_daemon
+    from .client import _pid_file_names, _read_daemon_pid, is_daemon_running, stop_daemon
 
     pid_path = daemon_pid_path()
     if not pid_path.exists() and not is_daemon_running():
         _typer.echo("Daemon is not running.")
         return
 
+    pid = _read_daemon_pid()
     stop_daemon()
 
     # Wait for process to exit (check both pid file and socket)
@@ -1140,11 +1206,11 @@ def daemon_stop() -> None:
 
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if not pid_path.exists() and not is_daemon_running():
+        if not _pid_file_names(pid) and not is_daemon_running():
             break
         time.sleep(0.1)
 
-    if pid_path.exists() or is_daemon_running():
+    if _pid_file_names(pid) or is_daemon_running():
         _typer.echo("Warning: daemon may not have stopped cleanly.", err=True)
     else:
         _typer.echo("Daemon stopped.")
@@ -1164,6 +1230,11 @@ def run_daemon_cmd() -> None:
     run_daemon()
 
 
+def main() -> None:
+    """Run the CLI without expanding literal search patterns on Windows."""
+    app(windows_expand_args=False)
+
+
 # Allow running as module: python -m cocoindex_code.cli
 if __name__ == "__main__":
-    app()
+    main()

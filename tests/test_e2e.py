@@ -460,6 +460,37 @@ def test_session_search_json_output(e2e_project: Path) -> None:
     assert payload["success"] is True
 
 
+def test_session_search_and_status_report_daemon_errors(e2e_project: Path) -> None:
+    """`search` and `status` report a daemon-side failure the way `index` does:
+    a message on stderr and exit code 1, not an unhandled exception."""
+    # Settings the daemon cannot parse make it fail to load the project.
+    settings_dir = e2e_project / ".cocoindex_code"
+    settings_dir.mkdir()
+    (settings_dir / "settings.yml").write_text("include_patterns: [unclosed\n")
+
+    result = runner.invoke(app, ["index"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "Indexing failed: Daemon error: Error loading" in result.stderr
+
+    result = runner.invoke(app, ["search", "fibonacci"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "Search failed: Daemon error: Error loading" in result.stderr
+
+    # --json still emits the failure as JSON on stdout.
+    result = runner.invoke(
+        app, ["search", "fibonacci", "--json", "--offset", "5"], catch_exceptions=False
+    )
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["success"] is False
+    assert payload["offset"] == 5
+    assert payload["message"].startswith("Daemon error: Error loading")
+
+    result = runner.invoke(app, ["status"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "Failed to get project status: Daemon error: Error loading" in result.stderr
+
+
 def test_session_subdirectory_path_default(e2e_project: Path) -> None:
     """Search from a subdirectory defaults path filter to that subdirectory."""
     runner.invoke(app, ["init"], catch_exceptions=False)
@@ -482,6 +513,25 @@ def test_session_subdirectory_path_default(e2e_project: Path) -> None:
     assert "main.py" not in result.output
 
     # Back to project root
+    os.chdir(e2e_project)
+
+
+def test_session_subdirectory_path_default_with_brackets(e2e_project: Path) -> None:
+    """A route directory such as `app/[slug]` filters to itself, not to `app/s`."""
+    slug_dir = e2e_project / "app" / "[slug]"
+    slug_dir.mkdir(parents=True)
+    (slug_dir / "page.tsx").write_text(SAMPLE_APP_JS)
+    (e2e_project / "app" / "s").mkdir()
+    (e2e_project / "app" / "s" / "page.tsx").write_text(SAMPLE_APP_JS)
+    runner.invoke(app, ["init"], catch_exceptions=False)
+    runner.invoke(app, ["index"], catch_exceptions=False)
+
+    os.chdir(slug_dir)
+    result = runner.invoke(app, ["search", "handle", "request"], catch_exceptions=False)
+
+    assert result.exit_code == 0, result.output
+    assert "app/[slug]/page.tsx" in result.output
+    assert "app/s/page.tsx" not in result.output
     os.chdir(e2e_project)
 
 

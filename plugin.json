@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "cocoindex-code",
+  "version": "1.0.0",
+  "description": "AST-based semantic code search over the current codebase with the ccc CLI. Adds the ccc skill and the ccc MCP server.",
+  "author": {
+    "name": "CocoIndex",
+    "email": "hi@cocoindex.io",
+    "url": "https://cocoindex.io"
+  },
+  "homepage": "https://github.com/cocoindex-io/cocoindex-code",
+  "repository": "https://github.com/cocoindex-io/cocoindex-code",
+  "license": "Apache-2.0",
+  "keywords": [
+    "semantic-search",
+    "code-search",
+    "ast",
+    "indexing",
+    "coding-agents",
+    "codex",
+    "mcp",
+    "cocoindex"
+  ]
+}
