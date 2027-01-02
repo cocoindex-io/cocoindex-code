@@ -47,7 +47,9 @@ def _normalize_gitignore_lines(lines: Iterable[str], directory: PurePath) -> lis
             body = body.lstrip("/")
             pattern = f"{prefix}{body}" if prefix else body
         else:
-            contains_slash = "/" in body
+            # A trailing slash only restricts the match to directories; it does not
+            # anchor the pattern to this directory.
+            contains_slash = "/" in body.removesuffix("/")
             base = prefix
             if contains_slash:
                 pattern = f"{base}{body}"

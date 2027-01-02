@@ -43,6 +43,41 @@ def test_inverted_gitignore_keeps_source_directories_traversable(tmp_path: Path)
     assert included == {"Root.cpp", "Engine/Source/kept.cpp", "Engine/Source/kept.h"}
 
 
+def test_nested_gitignore_directory_pattern_matches_at_any_depth(tmp_path: Path) -> None:
+    """A trailing slash means "directories only"; it does not anchor the pattern."""
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / ".gitignore").write_text(
+        "\n".join(["generated/", "/dist/", "docs/build/", "vendor*", "!vendored/", ""])
+    )
+
+    kept = {
+        "generated/outside.py",
+        "web/src/generated.py",
+        "web/src/dist/deep.py",
+        "web/src/docs/build/deep.py",
+        "web/src/vendored/reopened.py",
+    }
+    ignored = {
+        "web/generated/top.py",
+        "web/src/generated/deep.py",
+        "web/dist/top.py",
+        "web/docs/build/top.py",
+        "web/src/vendor/deep.py",
+    }
+    for relative_path in kept | ignored:
+        path = tmp_path / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n")
+
+    matcher = build_matcher(tmp_path, ["**/*.py"], [])
+    included = {
+        relative_path.as_posix()
+        for _, relative_path in iter_included_files(tmp_path, tmp_path, matcher)
+    }
+
+    assert included == kept
+
+
 def test_max_file_size_excludes_large_files(tmp_path: Path) -> None:
     """A size cap drops oversized files while leaving the rest of the walk intact."""
     (tmp_path / "small.py").write_text("x = 1\n")
