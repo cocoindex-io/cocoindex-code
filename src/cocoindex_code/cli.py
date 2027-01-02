@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import glob
 import os
 import sys
 import threading
@@ -181,7 +182,10 @@ def resolve_default_path(project_root: Path) -> str | None:
         return None
     if rel == Path("."):
         return None
-    return f"{rel.as_posix()}/*"
+    # Directory names can hold GLOB wildcards, as in Next.js and SvelteKit
+    # routes such as `app/[slug]`. `glob.escape` puts each one in a
+    # one-character class, which SQLite's GLOB also matches literally.
+    return f"{glob.escape(rel.as_posix())}/*"
 
 
 def _format_progress(progress: IndexingProgress) -> str:
