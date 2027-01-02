@@ -37,6 +37,12 @@ _DEFAULT_PARAMS: list[DefaultParamsEntry] = [
     # --- sentence-transformers ---
     DefaultParamsEntry(
         "sentence-transformers",
+        re.compile(r"papr-ai/papr-embed-code-1-(?:0\.6b|4b)"),
+        {},
+        {"prompt_name": "code_query"},
+    ),
+    DefaultParamsEntry(
+        "sentence-transformers",
         "nomic-ai/CodeRankEmbed",
         {},
         {"prompt_name": "query"},
