@@ -202,9 +202,16 @@ def _iter_targets(req: GrepRequest, compiler: _PatternCompiler) -> Iterator[_Tar
     we fall back to the default source-file patterns.
     """
     root = req.root.resolve()
+    path_filter = (
+        PatternFilePathMatcher(included_patterns=[req.path_glob]) if req.path_glob else None
+    )
 
     if root.is_file():
         project_root = find_project_root(root.parent)
+        if path_filter is not None:
+            base = project_root or find_git_root(root.parent) or root.parent
+            if not path_filter.is_file_included(root.relative_to(base)):
+                return
         yield from _resolve_file(
             root, req.root.as_posix(), _ext_overrides(project_root), req, compiler
         )
@@ -227,9 +234,6 @@ def _iter_targets(req: GrepRequest, compiler: _PatternCompiler) -> Iterator[_Tar
         base = find_git_root(root) or root
 
     matcher = build_matcher(base, included, excluded, max_file_size)
-    path_filter = (
-        PatternFilePathMatcher(included_patterns=[req.path_glob]) if req.path_glob else None
-    )
 
     for abs_path, rel in iter_included_files(root, base, matcher):
         if path_filter is not None and not path_filter.is_file_included(rel):

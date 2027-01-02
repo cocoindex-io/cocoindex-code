@@ -152,6 +152,22 @@ def test_grep_path_glob(codebase: Path) -> None:
     assert {fm.path for fm in results} == {(codebase / "sub" / "b.py").as_posix()}
 
 
+@pytest.mark.parametrize("marker", [".git", ".cocoindex_code", None])
+def test_grep_single_file_path_glob(codebase: Path, marker: str | None) -> None:
+    if marker:
+        (codebase / marker).mkdir()
+    if marker == ".cocoindex_code":
+        (codebase / marker / "settings.yml").write_text("include_patterns:\n  - '**/*.py'\n")
+
+    target = codebase / "sub" / "b.py"
+    pattern = r"def \NAME(\(ARGS*\)):"
+    # Outside a project or Git repo the target's parent anchors the glob.
+    matching = "sub/**" if marker else "b.py"
+    results = run_grep(g.GrepRequest(pattern=pattern, root=target, path_glob=matching))
+    assert [fm.path for fm in results] == [target.as_posix()]
+    assert collect_grep(g.GrepRequest(pattern=pattern, root=target, path_glob="tests/**")) == []
+
+
 def test_grep_no_matches(codebase: Path) -> None:
     req = g.GrepRequest(pattern=r"nonexistent_fn(\(A*\))", root=codebase)
     assert run_grep(req) == []
