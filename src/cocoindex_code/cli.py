@@ -799,7 +799,7 @@ def grep(
         ".", help="File or directory to search (default: current directory)."
     ),
     lang: list[str] = _typer.Option(
-        [], "--lang", help="Only match files of these languages (e.g. python, rust, cpp)."
+        [], "--lang", help="Only match code in these languages (e.g. python, rust, cpp)."
     ),
     path_glob: str | None = _typer.Option(
         None, "--path", help="Only match files whose path matches this glob (globset syntax)."

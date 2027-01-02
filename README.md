@@ -375,6 +375,14 @@ single invocation scans every supported source file (others are skipped). Inside
 an initialized project, `ccc grep` honors the project's include/exclude patterns
 and `.gitignore`; otherwise it scans all supported source files under the path.
 
+In a Vue component (`.vue`) the pattern is matched against each part in its own
+language: `<script>` as JavaScript or TypeScript (by its `lang`), `<template>` as
+HTML, the template's expressions (`{{ … }}`, `:rows="…"`, `@click="…"`,
+`v-if="…"`) in the language of the script, and `<style>` as CSS (SCSS too, like
+`.scss` files). `--lang vue` selects all of it, and `--lang typescript` also the
+TypeScript in components. Custom blocks are not searched, nor are styles in Less, Sass
+or Stylus; a `<template lang="pug">` or a script in another language gives a warning.
+
 Results stream to the terminal file-by-file as each match is found (in completion
 order, since files are matched in parallel) rather than all at once at the end.
 Each matching file shows its matched line range; under a TTY the path is colored,
