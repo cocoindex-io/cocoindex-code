@@ -82,6 +82,15 @@ def test_default_included_patterns_cover_elixir() -> None:
     assert "**/*.exs" in DEFAULT_INCLUDED_PATTERNS
 
 
+def test_default_included_patterns_cover_salesforce_apex() -> None:
+    assert "**/*.apex" in DEFAULT_INCLUDED_PATTERNS
+    assert "**/*.cls" not in DEFAULT_INCLUDED_PATTERNS
+    assert "**/*.trigger" not in DEFAULT_INCLUDED_PATTERNS
+    from cocoindex_code.indexer import SPLITTER_GRAMMAR_FALLBACK
+
+    assert SPLITTER_GRAMMAR_FALLBACK["apex"] == "java"
+
+
 @pytest.mark.usefixtures("_patch_user_dir")
 def test_save_and_load_user_settings(tmp_path: Path) -> None:
     settings = UserSettings(
